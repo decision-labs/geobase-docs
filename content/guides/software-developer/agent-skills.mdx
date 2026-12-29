@@ -59,10 +59,11 @@ npx skills add decision-labs/geobase-skills@geobase -g -y
 | | `@geobase-worker-geoai-embeddings` | `createGeoEmbeddings` (raster) |
 | | `@geobase-worker-osm-import` | `osmImportArea` |
 | | `@geobase-worker-overture-import` | `overtureImportArea` |
+| | `@geobase-worker-csv-zip-import` | `csvZipImport` (gzip/zip CSV `COPY`, 1-of-N chunks) |
 | | `@geobase-worker-archive-to-pmtiles` | `archiveToPmtiles` |
 | **Maps** | `@geobase-tileserver` | Vector MVT / MapLibre |
 | | `@geobase-titiler` | Raster COG / Titiler |
-| **Data** | `@geobase-project-db-data-import` | Local files → Postgres (`ogr2ogr`) |
+| **Data** | `@geobase-project-db-data-import` | Local files → Postgres (`ogr2ogr`); gzip/zip CSV COPY uses `@geobase-worker-csv-zip-import` |
 
 Authoritative metadata: [`skills/catalog.json`](https://github.com/decision-labs/geobase-skills/blob/main/skills/catalog.json) in the skills repo.
 
@@ -75,6 +76,7 @@ Skills point agents at the same public docs and APIs:
 | Project service URLs | [Project services](/reference/project-services) |
 | Worker jobs | [Worker jobs](/reference/worker-jobs) |
 | Overture import | [Overture Maps import](/importing-data/sources/overture) |
+| CSV zip / gzip import | [CSV zip / gzip](/importing-data/formats/csv-zip) |
 | Archive to PMTiles | [Archive to PMTiles](/guides/gis-analyst/archive-to-pmtiles) |
 | SRAI embeddings | [Automated SRAI pipeline](/guides/srai/automated_srai_pipeline) |
 | Vector tiles | [Tileserver](/reference/tileserver) |

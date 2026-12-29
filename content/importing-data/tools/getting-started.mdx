@@ -3,9 +3,10 @@
 | Tool | Best for |
 |------|----------|
 | **Studio Data Importer** (map imports) | AOI-based OSM and Overture into a Geobase project |
-| **Worker jobs** (`osmImportArea`, `overtureImportArea`) | Same imports from apps, agents, or CI |
+| **Worker jobs** (`osmImportArea`, `overtureImportArea`, `csvZipImport`, `ogr2ogrImport`) | Same imports from apps, agents, or CI |
 | **QGIS** | Interactive load of common GIS files into PostGIS |
-| **ogr2ogr** | Scripted file → PostGIS |
+| **ogr2ogr** | Scripted GIS file → PostGIS |
+| **`csvZipImport`** | Gzip/zip CSV → Postgres `COPY` with preserved headers |
 | **osm2pgsql** | Large local OSM PBF extracts / custom Lua |
 
 Start at [Importing data](../getting-started.mdx).

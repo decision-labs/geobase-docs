@@ -9,6 +9,7 @@ Use this page with [Global Geobase context](/reference/geobase-context) and [Wor
 | `osmImportArea` | OpenStreetMap extract → project tables | [OpenStreetMap import](/importing-data/sources/osm) |
 | `overtureImportArea` | Overture Maps layers → `{prefix}_{suffix}` tables | [Overture import](/importing-data/sources/overture) |
 | `ogr2ogrImport` | File URL → Postgres via ogr2ogr | Worker OpenAPI `/doc` |
+| `csvZipImport` | Gzip/zip CSV URL → Postgres `COPY` (headers preserved) | [CSV zip / gzip import](/importing-data/formats/csv-zip) |
 | `createGeoEmbeddings` | GeoTIFF → `geoembeddings.*` | [RPC API](/guides/geoembeddings/rpc-api) (query after) · [GeoParquet](/ai/geoembeddings/geoparquet) |
 | `createSraiEmbeddings` | SRAI OSM + H3 → `geoembeddings.*` | [Automated SRAI pipeline](/guides/srai/automated_srai_pipeline) |
 | `archiveToPmtiles` | PostGIS table → Storage `pmtiles/{table}.pmtiles` | [Archive to PMTiles](/guides/gis-analyst/archive-to-pmtiles) |
@@ -49,10 +50,65 @@ After success, query with [RPC API](/guides/geoembeddings/rpc-api) or download a
 
 See [Automated SRAI pipeline](/guides/srai/automated_srai_pipeline) for `tableName`, `h3Resolution`, `placeQuery` / `aoiGeoJson`, tags/presets, and Studio UI.
 
+## `csvZipImport`
+
+Load CSV from a worker-reachable `.zip` of CSV, `.csv.gz`, or `.csv` with Postgres `COPY`. Keep `ogr2ogrImport` for GIS files.
+
+Studio file upload puts the object in Storage bucket `imports`, signs a URL, and submits that URL as `inputUrl`. File bytes never POST to `/jobs/{task}`.
+
+| Field | Required | Notes |
+| --- | --- | --- |
+| `inputUrl` | yes | Worker-reachable `.zip` / `.csv.gz` / `.csv`, including a signed `imports` URL |
+| `tableName` | no | Inferred from the CSV filename when omitted |
+| `schema` | no | Must **already exist**; default `public` |
+| `data` | no | CSV filename when a zip has more than one CSV |
+| `mode` | no | `create` (default) \| `replace` \| `append` |
+| `jobGroupId` / `chunkIndex` / `chunkCount` | together | Shared 1-of-N envelope. Later chunks append into the same table |
+| `idempotencyKey` | no | Re-POST of the same key skips `COPY`. Derived for grouped jobs when omitted |
+| `projectTarget` | shared pool | Include `projectRef` (and DB/service credentials as required by the pool) |
+
+Quoted source headers are preserved. Geometry CSV can keep **both** `the_geom` and `the_geom_webmercator`. A zip of several CSVs can create several tables; `data` picks one member. Chunked zips must be a single CSV.
+
+**Storage cap:** project Storage objects are limited to **50 MiB**. Files over that need 1-of-N chunks, or a worker-reachable URL that is **not** Storage. Studio may still show a higher client upload cap; treat 50 MiB as the Storage limit.
+
+On k8s staging, the **project host has no `/worker` route**. Use the shared worker API (`WORKER_BASE_URL`, live staging loads used `https://services.geobase.app/worker`). See [Worker API](/reference/worker-api).
+
+If TUS resumable upload create returns a `Location` with `:8000`, rewrite it to public HTTPS before PATCH. Related: [decision-labs/geobase#1002](https://github.com/decision-labs/geobase/issues/1002).
+
+```bash
+curl -sS -X POST "${WORKER_BASE_URL}/jobs/csvZipImport" \
+  -H "apikey: ${GEOBASE_SERVICE_ROLE_KEY}" \
+  -H "Authorization: Bearer ${GEOBASE_SERVICE_ROLE_KEY}" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "inputUrl": "https://example.com/forecast.csv.gz",
+    "tableName": "forecast",
+    "schema": "public",
+    "mode": "create"
+  }'
+```
+
+Shared-pool POST bodies also include `projectTarget`. Poll `GET ${WORKER_BASE_URL}/jobs/csvZipImport/{job_id}` until `success` / `failed`.
+
+### 1-of-N chunks
+
+All chunks of one table share `jobGroupId`. Send `jobGroupId`, `chunkIndex` (1-based), and `chunkCount` together. Chunk 1 uses `create` or `replace`. Later chunks default to `append`. Derived key:
+
+```text
+{jobGroupId}:{tableName}:{chunkIndex}:{sha256(source bytes)[:16]}
+```
+
+The chunk ledger is `geobase_worker.import_chunks` on the **worker control database**, not the tenant project DB. Destination names `import_chunks` and `import_csv_chunks` are reserved. Poll until the last chunk reports `groupComplete: true`.
+
+`ogr2ogrImport` accepts the same envelope for CSV/GeoJSON row files. Live staging gzip CSV loads used `csvZipImport`, not ogr2ogr.
+
+Full walkthrough: [CSV zip / gzip import](/importing-data/formats/csv-zip).
+
 ## Imports and archive
 
 - OSM / Overture: require AOI fields (`areaName`, `aoiGeoJson`, plus `topics` or `types` for Overture) — see import guides.
 - `archiveToPmtiles`: body `{ "table": "…" }` (optional `schema`, zooms); Storage bucket `pmtiles` must exist.
+- `ogr2ogrImport`: GIS file URL → Postgres. Optional paired media zip (`data`, `mediaColumns`, `mediaBucket`). Chunk fields exist on the worker contract; live gzip CSV staging loads used `csvZipImport`.
 
 ## Human checkpoint
 

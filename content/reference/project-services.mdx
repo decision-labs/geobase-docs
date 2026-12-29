@@ -113,6 +113,18 @@ Row `id`s intentionally match CLI deep links from `geobase projects endpoints`.
       <td><a href="/guides/gis-analyst/archive-to-pmtiles">Archive to PMTiles</a></td>
       <td>Async PostGIS table archive to Storage bucket <code>pmtiles</code>.</td>
     </tr>
+    <tr id="worker-ogr2ogr-import">
+      <td><span id="worker-ogr2ogr-import"></span>Worker: ogr2ogr import</td>
+      <td>Shared pool: see <a href="/reference/worker-api">Worker API</a> (historical <code>{'{'}origin{'}'}/worker/jobs/ogr2ogrImport</code>)</td>
+      <td><a href="/reference/worker-jobs">Worker jobs</a></td>
+      <td>GIS file/URL → Postgres via <code>ogr2ogr</code>. Optional paired media zip.</td>
+    </tr>
+    <tr id="worker-csv-zip-import">
+      <td><span id="worker-csv-zip-import"></span>Worker: CSV zip / gzip import</td>
+      <td>Shared pool: see <a href="/reference/worker-api">Worker API</a> (<code>/jobs/csvZipImport</code>)</td>
+      <td><a href="/importing-data/formats/csv-zip">CSV zip / gzip import</a></td>
+      <td>Gzip/zip CSV → Postgres <code>COPY</code>. Preserves headers; optional 1-of-N chunks.</td>
+    </tr>
     <tr id="postgres-meta-pg">
       <td><span id="postgres-meta-pg"></span>Postgres meta (pg)</td>
       <td>from project settings (<code>pgMetaUrl</code>, …)</td>
