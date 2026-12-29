@@ -18,6 +18,8 @@ This is **not** the [GeoEmbeddings RPC API](/guides/geoembeddings/rpc-api) (Post
 
 Studio resolves the base via `STUDIO_LOCAL_WORKER_URL` → `STUDIO_SHARED_WORKER_URL` → env defaults (local in development, otherwise the shared pool). Per-project `{origin}/worker` is **retired for Studio** on staging/shared pools; CLI output may still show `{origin}/worker/…` for historical deep links — prefer the shared base when using org services.
 
+k8s staging **project hosts have no `/worker` route** (`https://{ref}.k8s.staging.geobase.app/worker` returns 404). Live `csvZipImport` staging jobs used the shared worker API `https://services.geobase.app/worker`.
+
 ## Auth
 
 - **Server-side only** — never call job create/cancel from the browser with a service role key.

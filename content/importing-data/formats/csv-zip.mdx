@@ -1,0 +1,143 @@
+# CSV zip / gzip import
+
+Use worker job `csvZipImport` to load tabular CSV from a zip or gzip URL into an existing project schema with Postgres `COPY`. Keep [`ogr2ogrImport`](/reference/worker-jobs) for GIS files (shapefile zip, GeoJSON, GeoPackage, KML).
+
+This page documents the live worker contract. Field names match worker OpenAPI (`{WORKER_BASE_URL}/doc`).
+
+## When to use it
+
+- Source is `.csv.gz`, a `.zip` of CSV, or uncompressed `.csv`
+- Quoted source headers must be preserved (`Name` stays `Name`)
+- Geometry CSV must keep every geometry column, including both `the_geom` and `the_geom_webmercator`
+- The table is larger than the Storage object cap and must load as 1-of-N chunks
+
+`ogr2ogr` launders identifiers (`Name` → `name`) and typically keeps one geometry column. That is the wrong tool for large tabular dumps that must stay faithful to the source.
+
+## Base URL and auth
+
+Use the [Worker API](/reference/worker-api) base, not the project host. k8s staging project hosts have **no `/worker` route**. Live staging loads used:
+
+```text
+https://services.geobase.app/worker
+```
+
+Call jobs from a server with a service role or org Services key. Never from the browser. Shared-pool jobs need `projectTarget` (Studio injects it). Poll responses redact `projectTarget` secrets.
+
+Studio proxy: `POST /api/projects/{ref}/jobs/csvZipImport`.
+
+## Upload and size
+
+Worker HTTP is JSON only. Studio uploads to Storage bucket `imports`, signs a URL, and submits that URL as `inputUrl`.
+
+- Storage object cap is **50 MiB**. Keep each uploaded object under that.
+- Files over 50 MiB need **chunking**, or a worker-reachable URL that is **not** Storage.
+- Studio’s client upload cap may be higher than 50 MiB; the Storage limit still applies to `imports` objects.
+
+On k3s staging, TUS create can succeed while `Location` points at `http://{project-host}:8000/...`. Follow-up PATCH to that URL fails. Rewrite to `https://{project-host}/storage/v1/upload/resumable/...`. Related issue: [decision-labs/geobase#1002](https://github.com/decision-labs/geobase/issues/1002).
+
+## Request
+
+`POST {WORKER_BASE_URL}/jobs/csvZipImport`
+
+| Field | Default | Notes |
+| --- | --- | --- |
+| `inputUrl` | required | Worker-reachable `.zip` of CSV, `.csv.gz`, or `.csv` |
+| `tableName` | inferred from filename | Postgres identifier |
+| `schema` | `public` | Must **already exist**; the worker never CREATE SCHEMA |
+| `data` | — | CSV filename when a zip has more than one CSV |
+| `mode` | `create` | `create` \| `replace` \| `append` |
+| `jobGroupId` | — | Shared by every chunk of one table load |
+| `chunkIndex` | — | 1-based |
+| `chunkCount` | — | N in “1 of N” |
+| `idempotencyKey` | derived for chunks | Re-POST of the same key skips `COPY` |
+| `projectTarget` | shared pool | `projectRef` plus credentials as required by the pool |
+
+`jobGroupId`, `chunkIndex`, and `chunkCount` must be sent together. Chunked zips need a single CSV (`data` picks one member).
+
+```bash
+curl -sS -X POST "${WORKER_BASE_URL}/jobs/csvZipImport" \
+  -H "apikey: ${GEOBASE_SERVICE_ROLE_KEY}" \
+  -H "Authorization: Bearer ${GEOBASE_SERVICE_ROLE_KEY}" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "inputUrl": "https://example.com/forecast.csv.gz",
+    "tableName": "forecast",
+    "schema": "public",
+    "mode": "create"
+  }'
+```
+
+Poll `GET {WORKER_BASE_URL}/jobs/csvZipImport/{job_id}` until `success` or `failed`.
+
+## Load path
+
+1. Download `inputUrl`
+2. Unpack zip/gzip
+3. Create the destination table with **quoted source headers** as `text`
+4. `COPY`, then convert detected geometry columns in the same destination transaction
+5. Record the chunk key on the worker ledger after that commit
+
+A zip of several CSVs creates several tables unless `data` picks one. Several files for one table are chunks, not extra tables. A caller `idempotencyKey` is rejected on a multi-CSV zip.
+
+## 1-of-N chunks
+
+Split a large table into N compressed files. Each file is one worker job.
+
+- Chunk 1: `mode=create` or `replace`
+- Later chunks: `mode=append` (default when `chunkIndex > 1`)
+- Append requires an exact CSV header match
+- Poll until the last successful chunk reports `groupComplete: true`
+
+If `idempotencyKey` is omitted, the worker derives:
+
+```text
+{jobGroupId}:{tableName}:{chunkIndex}:{sha256(source bytes)[:16]}
+```
+
+Replay of the same key skips `COPY` (`skipped: true`) and does not duplicate rows. The same key on a different table, or the same `jobGroupId` + `chunkIndex` with a different key, fails.
+
+The ledger table is `geobase_worker.import_chunks` on the **worker control database**, not the tenant project database. Do not import into reserved destination names `import_chunks` or `import_csv_chunks`.
+
+Chunk 2 of 3:
+
+```json
+{
+  "inputUrl": "https://example.com/forecast.part2.csv.gz",
+  "tableName": "forecast",
+  "schema": "public",
+  "mode": "append",
+  "jobGroupId": "forecast-load-1",
+  "chunkIndex": 2,
+  "chunkCount": 3
+}
+```
+
+## Success metadata
+
+`tableName`, `schema`, `rowCount`, `copied`, `sourceBytes`, `format`, `columns`, `geometryColumns`, `tables`, `skipped`, `jobGroupId`, `chunkIndex`, `chunkCount`, `idempotencyKey`, `groupAppliedChunks`, `groupComplete`, `groupRowCount`.
+
+## `ogr2ogrImport` and the same envelope
+
+A follow-up worker change extended the same optional 1-of-N fields to `ogr2ogrImport` for CSV/GeoJSON row files. Unchunked `ogr2ogrImport` keeps the previous create behaviour. Live staging gzip CSV loads used **`csvZipImport`**, not ogr2ogr. Do not treat ogr2ogr chunking as live-verified from those runs.
+
+## Live staging counts (`csvZipImport`)
+
+Chunked tables in schema `shared`, all `groupComplete`:
+
+| Table | Rows | Chunks |
+| --- | ---: | ---: |
+| `spendmapp_sed_2018_aust` | 450 | 3 |
+| `spendmapp_lga_2018_aust` | 562 | 3 |
+| `spendmapp_lga_2016_aust` | 563 | 3 |
+| `spendmapp_sa2_2016_aust` | 2310 | 3 |
+| `spendmapp_sa2_2021_aust` | 2473 | 3 |
+| `spendmapp_ssc_2016_aust` | 15304 | 7 |
+| `spendmapp_ssc_2021_aust` | 15353 | 7 |
+
+Unchunked successes: `shared.spendmapp_sa1_precincts` 2029 rows; `shared.spendmapp_category_rda_timeseries` 1,791,005 rows.
+
+## Related
+
+- [Worker jobs](/reference/worker-jobs)
+- [Worker API](/reference/worker-api)
+- [GIS formats / ogr2ogr](./gis-formats.mdx)
