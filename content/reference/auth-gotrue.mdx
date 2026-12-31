@@ -31,6 +31,27 @@ curl "${GEOBASE_PROJECT_URL}/auth/v1/token?grant_type=password" \
 
 Verify session cookies/tokens are stored using your chosen Next.js auth strategy.
 
+## Multi-factor authentication
+
+Project owners enable MFA in Studio under Authentication → Multi-Factor. TOTP is the first shippable factor. Phone MFA also needs a Phone provider or Send SMS Hook. WebAuthn stays off until a project enables it. Geobase does not force every app onto `aal2`.
+
+When TOTP enroll is on, the hosted Auth sequence is:
+
+1. Password grant returns an `aal1` session.
+2. `POST /auth/v1/factors` with `Authorization: Bearer <aal1 access token>` and body `{ "factor_type": "totp", "friendly_name": "Authenticator" }` returns `{ id, totp.qr_code, totp.secret, totp.uri }`.
+3. `POST /auth/v1/factors/{id}/challenge` returns `{ id: challenge_id }`.
+4. `POST /auth/v1/factors/{id}/verify` with `{ "challenge_id": "...", "code": "123456" }` returns a session with `aal = aal2`.
+
+Later password login for a user with a verified factor still returns `aal1`. The app must challenge and verify before treating the user as fully signed in.
+
+Optional RLS check for apps that want it:
+
+```sql
+auth.jwt() ->> 'aal' = 'aal2'
+```
+
+Email OTP on the Providers page is first-factor mail login, not MFA.
+
 ## Links
 
 - [Project services hub](/reference/project-services#auth-gotrue)
